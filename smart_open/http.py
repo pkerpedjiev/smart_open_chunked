@@ -74,6 +74,7 @@ def open(
     diskcache_size=None,
     redis_host=None,
     redis_port=None,
+    verify=True,
 ):
     """Implement streamed reader from a web site.
 
@@ -122,6 +123,7 @@ def open(
             diskcache_dir=diskcache_dir,
             diskcache_size=diskcache_size,
             redis_host=redis_host,
+            verify=verify,
         )
         fobj.uuid = uuid
         fobj.name = os.path.basename(urllib.parse.urlparse(uri).path)
@@ -130,7 +132,7 @@ def open(
         raise NotImplementedError("http support for mode %r not implemented" % mode)
 
 
-def _get(url, range, auth, cert, headers, timeout):
+def _get(url, range, auth, cert, headers, timeout, verify=True):
     headers.update({"range": range})
 
     response = requests.get(
@@ -140,6 +142,7 @@ def _get(url, range, auth, cert, headers, timeout):
         cert=cert,
         headers=headers,
         timeout=timeout,
+        verify=verify,
     )
 
     return response.content
@@ -254,6 +257,7 @@ class BufferedInputBase(io.BufferedIOBase):
                     cert=self.cert,
                     headers=self.headers,
                     timeout=self.timeout,
+                    verify=self.verify,
                 )
                 # print("chunk_size", self._chunk_size)
                 # print(f"Read: {len(data)}")
@@ -452,6 +456,7 @@ class SeekableBufferedInputBase(BufferedInputBase):
         diskcache_size=None,
         redis_host=None,
         redis_port=None,
+        verify=True,
     ):
         """
         If Kerberos is True, will attempt to use the local Kerberos credentials.
@@ -480,6 +485,7 @@ class SeekableBufferedInputBase(BufferedInputBase):
 
         self.cert = cert
         self.timeout = timeout
+        self.verify = verify
         self._chunk_size = chunk_size
 
         self.buffer_size = buffer_size
@@ -600,5 +606,6 @@ class SeekableBufferedInputBase(BufferedInputBase):
             cert=self.cert,
             headers=self.headers,
             timeout=self.timeout,
+            verify=self.verify,
         )
         return response
