@@ -1,5 +1,6 @@
 # Unreleased
 
+* Key cached chunks of S3 and HTTP files (in memory, Redis and the disk cache) on the file's ETag (or S3 version id, or HTTP Last-Modified), so a file that's overwritten is no longer served from chunks of its old contents. Also fix the S3 cache-miss log line failing when the reader wasn't created by `open`
 ## 6.3.0, 2022-12-12
 
 * Refactor Google Cloud Storage to use blob.open (__[ddelange](https://github.com/ddelange)__, [#744](https://github.com/RaRe-Technologies/smart_open/pull/744))

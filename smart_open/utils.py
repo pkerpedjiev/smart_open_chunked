@@ -103,6 +103,19 @@ def clamp(value, minval=0, maxval=None):
     return value
 
 
+def chunk_cache_key(location, version, chunk_size, chunk_pos):
+    """The key a chunk of a remote file is cached under.
+
+    ``version`` identifies the file's contents (an ETag, an S3 version id or a
+    Last-Modified date), so chunks of a file that's since been overwritten are
+    never served for it. Without one the key has no version, as before.
+    """
+    version = str(version or "").strip().strip('"')
+    if version:
+        return f"{location}#{version}.{chunk_size}.{chunk_pos}"
+    return f"{location}.{chunk_size}.{chunk_pos}"
+
+
 def make_range_string(start=None, stop=None):
     """Create a byte range specifier in accordance with RFC-2616.
 

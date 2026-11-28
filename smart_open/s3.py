@@ -465,6 +465,9 @@ class _SeekableRawReader(object):
         # Get the content length right off the bat
         ret = _head(self._client, self._bucket, self._key, self._version_id)
         self._content_length = ret["ContentLength"]
+        # Cached chunks are keyed by the object's ETag (and version, if given), so
+        # a file that's overwritten isn't served from chunks of its old contents
+        self._etag = (ret.get("ETag") or "").strip('"')
 
     def _chunk_pos(self, position):
         """Return the chunk number for the given position."""
@@ -565,7 +568,12 @@ class _SeekableRawReader(object):
 
         Check if the chunk is in the cache first.
         """
-        cache_key = f"s3://{self._bucket}/{self._key}.{self._chunk_size}.{chunk_pos}"
+        cache_key = smart_open.utils.chunk_cache_key(
+            f"s3://{self._bucket}/{self._key}",
+            self._version_id or self._etag,
+            self._chunk_size,
+            chunk_pos,
+        )
         # make sure we have data in the cache
         if cache_key in _reads:
             # print("cache hit", chunk_pos)
@@ -611,7 +619,7 @@ class _SeekableRawReader(object):
                 f.close()
                 t2 = time.time()
                 print(
-                    f"SMART_OPEN: s3 {self.uuid} cache miss {cache_key} {t2 - t1:.4f}"
+                    f"SMART_OPEN: s3 {getattr(self, 'uuid', None)} cache miss {cache_key} {t2 - t1:.4f}"
                 )
 
         return data

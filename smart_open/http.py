@@ -229,14 +229,18 @@ class BufferedInputBase(io.BufferedIOBase):
 
         Check if the chunk is in the cache first.
         """
-        cache_key = f"{self.url}.{self._chunk_size}.{chunk_pos}"
+        cache_key = smart_open.utils.chunk_cache_key(
+            self.url,
+            getattr(self, "_version_tag", ""),
+            self._chunk_size,
+            chunk_pos,
+        )
         # make sure we have data in the cache
         if cache_key in _reads:
             return _reads[cache_key]
         else:
             t1 = time.time()
             # check if it's in the disk cache
-            cache_key = f"{self.url}.{self._chunk_size}.{chunk_pos}"
             if self._redis and cache_key in self._redis:
                 self._cache_hits += 1
                 _reads[cache_key] = data = self._redis.get(cache_key)
@@ -498,6 +502,11 @@ class SeekableBufferedInputBase(BufferedInputBase):
         logger.debug("self.response: %r, raw: %r", self.response, self.response.raw)
 
         self._content_length = int(self.response.headers.get("Content-Length", -1))
+        # Cached chunks are keyed by the file's ETag (or Last-Modified), so a file
+        # that changes isn't served from chunks of its old contents
+        self._version_tag = self.response.headers.get(
+            "ETag"
+        ) or self.response.headers.get("Last-Modified", "")
         #
         # We assume the HTTP stream is seekable unless the server explicitly
         # tells us it isn't.  It's better to err on the side of "seekable"

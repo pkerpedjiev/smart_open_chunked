@@ -1099,3 +1099,43 @@ if __name__ == "__main__":
         format="%(asctime)s : %(levelname)s : %(message)s", level=logging.INFO
     )
     unittest.main()
+
+
+@moto.mock_s3
+def test_overwritten_object_is_not_read_from_cached_chunks(tmp_path):
+    """Chunks are cached under the object's ETag, so reading an object again after
+    it's been overwritten returns the new contents, from every cache."""
+    import smart_open.utils
+
+    resource = boto3.resource("s3", region_name="us-east-1")
+    resource.create_bucket(Bucket="cache-bucket")
+    obj = resource.Object("cache-bucket", "file.bin")
+
+    def read_all():
+        reader = smart_open.s3._SeekableRawReader(
+            boto3.client("s3", region_name="us-east-1"),
+            "cache-bucket",
+            "file.bin",
+            chunk_size=4,
+            diskcache_dir=str(tmp_path / "cache"),
+        )
+        return b"".join(
+            reader._read_chunk(i)
+            for i in range((reader._content_length + 3) // 4)
+        )[: reader._content_length]
+
+    obj.put(Body=b"old contents")
+    assert read_all() == b"old contents"
+
+    # same length, so only the cached chunks could tell them apart
+    obj.put(Body=b"new contents")
+    assert read_all() == b"new contents"
+
+
+def test_chunk_cache_key_includes_version():
+    import smart_open.utils
+
+    key = smart_open.utils.chunk_cache_key("s3://b/k", '"abc123"', 1024, 3)
+    assert key == "s3://b/k#abc123.1024.3"
+    # without a version, the key is the same as before versions were added
+    assert smart_open.utils.chunk_cache_key("s3://b/k", "", 1024, 3) == "s3://b/k.1024.3"
