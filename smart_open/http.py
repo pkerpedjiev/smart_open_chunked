@@ -11,6 +11,7 @@ import io
 import logging
 import os.path
 import urllib.parse
+import random
 import time
 import urllib3
 from uuid import uuid4
@@ -144,8 +145,15 @@ def _get(url, range, auth, cert, headers, timeout, verify=True):
         timeout=timeout,
         verify=verify,
     )
+    # Don't return (and cache) an error page as file data. Servers such as
+    # NCBI's answer bursts of range requests with 503s.
+    response.raise_for_status()
 
     return response.content
+
+
+class ChunkReadError(IOError):
+    """A chunk of a remote file came back with the wrong number of bytes."""
 
 
 class BufferedInputBase(io.BufferedIOBase):
@@ -235,21 +243,30 @@ class BufferedInputBase(io.BufferedIOBase):
             self._chunk_size,
             chunk_pos,
         )
+        chunk_start = chunk_pos * self._chunk_size
+        expected_size = max(0, min(self._chunk_size, self._content_length - chunk_start))
+
+        def is_valid(data):
+            # Error pages (e.g. a server's 503 "too many requests" body) were
+            # once cached as chunks: treat any chunk of the wrong size as missing
+            return data is not None and len(data) == expected_size
+
         # make sure we have data in the cache
-        if cache_key in _reads:
+        if cache_key in _reads and is_valid(_reads[cache_key]):
             return _reads[cache_key]
         else:
             t1 = time.time()
+            cached = None
             # check if it's in the disk cache
             if self._redis and cache_key in self._redis:
-                self._cache_hits += 1
-                _reads[cache_key] = data = self._redis.get(cache_key)
-                t2 = time.time()
-                return data
+                cached = self._redis.get(cache_key)
             elif self._diskcache and cache_key in self._diskcache:
+                cached = self._diskcache[cache_key]
+
+            if is_valid(cached):
                 self._cache_hits += 1
-                _reads[cache_key] = data = self._diskcache[cache_key]
-                return self._diskcache[cache_key]
+                _reads[cache_key] = cached
+                return cached
             else:
                 data = _get(
                     url=self.url,
@@ -263,8 +280,11 @@ class BufferedInputBase(io.BufferedIOBase):
                     timeout=self.timeout,
                     verify=self.verify,
                 )
-                # print("chunk_size", self._chunk_size)
-                # print(f"Read: {len(data)}")
+                if len(data) != expected_size:
+                    raise ChunkReadError(
+                        f"Got {len(data)} bytes instead of {expected_size} for "
+                        f"chunk {chunk_pos} of {self.url}"
+                    )
                 _reads[cache_key] = data
 
                 if self._diskcache is not None:
@@ -364,7 +384,11 @@ class BufferedInputBase(io.BufferedIOBase):
                     binary = self._chunked_read(self._position)
                 else:
                     binary = self._chunked_read(self._position, size)
-            except (urllib3.exceptions.HTTPError,) as err:
+            except (
+                urllib3.exceptions.HTTPError,
+                requests.exceptions.RequestException,
+                ChunkReadError,
+            ) as err:
                 logger.warning(
                     "%s: caught %r while reading %d bytes, sleeping %ds before retry",
                     self,
@@ -372,7 +396,9 @@ class BufferedInputBase(io.BufferedIOBase):
                     size,
                     seconds,
                 )
-                time.sleep(seconds)
+                # Jitter, so that readers throttled together don't all retry
+                # at the same moment and get throttled again
+                time.sleep(seconds * random.uniform(0.5, 1.5))
             else:
                 self._position += len(binary)
                 return binary
@@ -495,6 +521,18 @@ class SeekableBufferedInputBase(BufferedInputBase):
         self.buffer_size = buffer_size
         self.mode = mode
         self.response = self._partial_request()
+
+        # Retry throttling (429, 503) with the same jittered backoff as reads
+        for seconds in [1, 2, 4, 8]:
+            if self.response.status_code not in (429, 503):
+                break
+            logger.warning(
+                "%s: got %d opening %s, sleeping %ds before retry",
+                self, self.response.status_code, url, seconds,
+            )
+            self.response.close()
+            time.sleep(seconds * random.uniform(0.5, 1.5))
+            self.response = self._partial_request()
 
         if not self.response.ok:
             self.response.raise_for_status()

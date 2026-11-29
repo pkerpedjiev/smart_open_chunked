@@ -1,5 +1,6 @@
 # Unreleased
 
+* HTTP reads no longer cache a server's error page as file data: a chunk that comes back with an error status (e.g. NCBI's 503s under a burst of range requests) or the wrong number of bytes is retried, with jittered backoff, instead of being cached in memory, Redis or the disk cache; cached chunks of the wrong size are refetched. Opening an HTTP file also retries 429 and 503 responses
 * Key cached chunks of S3 and HTTP files (in memory, Redis and the disk cache) on the file's ETag (or S3 version id, or HTTP Last-Modified), so a file that's overwritten is no longer served from chunks of its old contents. Also fix the S3 cache-miss log line failing when the reader wasn't created by `open`
 ## 6.3.0, 2022-12-12
 
